@@ -57,13 +57,19 @@ case "$MODE" in
 
         ip link set dev "$IFACE" up 2>/dev/null || true
 
-        # Prefer NetworkManager (Debian 13 default in dArkOSen)
+        # Prefer NetworkManager (Debian 13 default in dArkOSen). A brand-new USB
+        # interface has no connection profile, so create a DHCP auto-connect one
+        # before trying to bring it up (nmcli device connect alone would fail).
         if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
             nmcli device set "$IFACE" managed yes >/dev/null 2>&1 || true
-            nmcli device connect "$IFACE" >/dev/null 2>&1 || true
+            con="k36-$IFACE"
+            nmcli connection add type ethernet ifname "$IFACE" con-name "$con" \
+                autoconnect yes ipv4.method auto ipv6.method auto >/dev/null 2>&1 || true
+            nmcli connection up "$con" >/dev/null 2>&1 || \
+                nmcli device connect "$IFACE" >/dev/null 2>&1 || true
         fi
 
-        # Wait up to 6s for an IPv4 address; fallback to dhclient/udhcpc if still unassigned
+        # Wait up to 6s for an IPv4 address
         for _ in 1 2 3 4 5 6; do
             if ip -4 addr show dev "$IFACE" 2>/dev/null | grep -q "inet "; then
                 log "$IFACE connected via DHCP"
@@ -72,12 +78,22 @@ case "$MODE" in
             sleep 1
         done
 
+        # Fallback DHCP clients: dhclient -> udhcpc -> dhcpcd
         if command -v dhclient >/dev/null 2>&1; then
             log "Running dhclient fallback on $IFACE"
             dhclient -1 "$IFACE" >/dev/null 2>&1 || true
         elif command -v udhcpc >/dev/null 2>&1; then
             log "Running udhcpc fallback on $IFACE"
             udhcpc -i "$IFACE" -n -q >/dev/null 2>&1 || true
+        elif command -v dhcpcd >/dev/null 2>&1; then
+            log "Running dhcpcd fallback on $IFACE"
+            dhcpcd -n "$IFACE" >/dev/null 2>&1 || true
+        fi
+
+        if ip -4 addr show dev "$IFACE" 2>/dev/null | grep -q "inet "; then
+            log "$IFACE connected after DHCP fallback"
+        else
+            log "$IFACE up but no IPv4 address (no DHCP client available?)"
         fi
         ;;
 esac
