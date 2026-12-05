@@ -452,6 +452,12 @@ def populate_easyroms(
         0o755,
         dry_run=dry_run,
     )
+    safe_copy_file(
+        DEVICE_TOOLS_DIR / "Diagnostico_WiFi.sh",
+        mnt_roms / "tools/Diagnostico_WiFi.sh",
+        0o755,
+        dry_run=dry_run,
+    )
     if experimental_ram:
         safe_copy_file(
             DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",

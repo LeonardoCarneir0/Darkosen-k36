@@ -217,7 +217,7 @@ def cmd_patch(args: argparse.Namespace) -> None:
 
         info("[3/3] Updating EASYROMS/tools/ device scripts (analog calibrator, hardware diagnostics, RAM test)...")
         run(["mount", p3, str(mnt_roms)], dry_run=args.dry_run)
-        for tool_name in ("Calibrar_e_Testar_Analogicos.sh", "Diagnostico_Hardware_Real.sh"):
+        for tool_name in ("Calibrar_e_Testar_Analogicos.sh", "Diagnostico_Hardware_Real.sh", "Diagnostico_WiFi.sh"):
             safe_copy_file(DEVICE_TOOLS_DIR / tool_name, mnt_roms / "tools" / tool_name, 0o755, dry_run=args.dry_run)
         if args.experimental_ram:
             safe_copy_file(
