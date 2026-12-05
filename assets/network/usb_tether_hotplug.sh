@@ -19,11 +19,22 @@ case "$MODE" in
         if modprobe -q -b "$TARGET" 2>/dev/null; then
             exit 0
         fi
-        # Fallback for alternate 5.10.160-g*-dirty kernel builds: force-load dependency chain in order
+        # Fallback for out-of-tree drivers whose vermagic differs from the running
+        # kernel (e.g. 8821cu/8188eu Wi-Fi built against another 5.10.160-g*-dirty).
+        # CONFIG_MODVERSIONS is OFF in this kernel, so insmod -f only bypasses the
+        # vermagic *string* check and the module is safe to force-load when it is
+        # the same 5.10.160 base. Firmware for these Realtek drivers is embedded
+        # in the .ko (no /lib/firmware file needed).
         while read -r kind kopath _; do
             [ "$kind" = "insmod" ] && [ -f "$kopath" ] || continue
             modname="$(basename "$kopath" .ko)"
-            modprobe -f "$modname" 2>/dev/null || true
+            if insmod -f "$kopath" 2>/dev/null; then
+                log "force-loaded $modname (vermagic override)"
+            else
+                modprobe -f "$modname" 2>/dev/null && \
+                    log "force-loaded $modname via modprobe -f" || \
+                    log "FAILED to force-load $modname"
+            fi
         done < <(modprobe --show-depends "$TARGET" 2>/dev/null)
         ;;
 
