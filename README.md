@@ -68,12 +68,12 @@ The partitioning scripts automatically read the exact sector count of your targe
 1. **Debian 13 (`glibc 2.41`) over clean Kernel `5.10.160`:** `ROOTFS` converted from `btrfs` to `ext4` (without `orphan_file`/`metadata_csum_seed` for full compatibility with `uInitrd`'s `e2fsck`) + Kernel `5.10.160` modules transplanted into `/usr/lib/modules/`.
 2. **`exFAT` mounting without `Emergency Mode`:** Transplants `libfuse.so.2.9.9` (`aarch64-linux-gnu`) required by `mount.exfat-fuse` on Debian 13 (which ships only `libfuse3.so.4`), plus `nofail` flags in `/etc/fstab`.
 3. **Mali-G31 GPU (`UK 11.38`) alignment:** Points both 64-bit and 32-bit `libMali.so` symlinks to `libmali-bifrost-g31-rxp0-gbm.so` (`r13p0` / **UK 11.38**), fixing `file /dev/mali0 is not of a compatible version (user 10.6, kernel 11.38)`.
-4. **328 MHz RAM Lock + 512 MB ZRam (`lz4`):** Disables `opp-450000000` and `opp-528000000` in the calibrated DTB, locks `/etc/dmc-settings.conf` to `328000000`, and enables 512 MB `lz4` ZRam swap on boot.
-5. **Full `play_joystick` Mapping & A/B Button Fix:** Injects the `play_joystick` GUID into EmulationStation, RetroArch 64/32-bit, system/PortMaster `gamecontrollerdb.txt`, `buttonmon.sh`, `ogage`, and `fn_menu_watcher.sh`; sets `InvertButtons = false` (`A` = Confirm, `B` = Back).
-6. **Clean Audio (`RK817` + USB-C DAC) with Speaker Protection:** Sets hardware speaker attenuation to **`spk-volume = <0x23>;`** (`-13.1 dB`) in the DTB + `220/255` limiter and automatic routing in `hp_autoswitch.service` (priority: USB-C DAC → 3.5 mm jack → internal speaker).
-7. **Persistent Clock (No RTC Battery) & Host Timezone Auto-Detection:** Inherits your PC's timezone automatically (works worldwide; you can also change timezone/date/time directly on the handheld via **Options → System → Change Time** or **Start → System Settings → Date and Time**) and installs `save-clock.service` to persist time across reboots.
-8. **dArkOSen Boot & Charging Logos:** `640×480` 24-bit `logo.bmp` with exact K36 U-Boot BMP header + custom `220×110` `battery_0..5.bmp` / `battery_fail.bmp` charging icons.
-9. **USB Tethering (Android & iPhone) + USB Ethernet on OTG Port:** Custom-compiled Kernel `5.10.160` `.ko` modules (`usbnet`, `rndis_host`, `cdc_ncm`, `cdc_ether`, `ipheth`, `asix`, `ax88179_178a`) + plug-and-play `udev` rule with automatic DHCP while keeping `dr_mode = "host"`.
+4. **Safe `328 MHz` RAM Boot → Automatic `528 MHz` Runtime Promotion (+ 512 MB `lz4` ZRam):** U-Boot and the kernel boot safely at `328 MHz`, then `k36-ram-autoset.service` gradually promotes the DMC clock (`328 → 450 → 528 MHz`, +61% memory bandwidth while keeping unstable `666 MHz` disabled) with SHA-256 verification and automatic anti-bootloop fallback to `328 MHz`.
+5. **Multi-Board (`RK3326-S` & Original `RK3326` + Xinyuwei) & `Panel 1..6` Support:** Dedicated hardware profiles for external-amp boards (`--board v20-amp`, `spk-volume = 0x23`) and original-`RK3326` `R36S Clone Type 1` boards without external amp (`--board rk3326-noamp`, internal Class-D `0x03`), an authentic MIPI-DSI byte fingerprint detector (`detect-dtb` / `--from-dtb`) that never relies on fake OS labels, and **all 12 recovery DTBs pre-built in `BOOT/panels/`** for instant swap from Windows/Mac/Phone.
+6. **Full `play_joystick` Mapping, A/B Fix & Live Calibrator:** Injects the `play_joystick` GUID into EmulationStation, RetroArch 64/32-bit, system/PortMaster `gamecontrollerdb.txt`, `buttonmon.sh`, `ogage`, and `fn_menu_watcher.sh`; includes `Calibrar_e_Testar_Analogicos.sh` on-device.
+7. **Clean Audio (`RK817` + USB-C DAC) with Speaker Protection:** Per-board hardware gain calibration + automatic routing in `hp_autoswitch.service` (priority: USB-C DAC → 3.5 mm jack → internal speaker).
+8. **Persistent Clock (No RTC Battery) & Host Timezone Auto-Detection:** Inherits your PC's timezone automatically (changeable on-device via **Options → System → Change Time**) and installs `save-clock.service`.
+9. **dArkOSen Logos + USB Tethering (Android & iPhone) + USB Ethernet:** Custom `640×480` logos + Kernel `5.10.160` `.ko` modules (`usbnet`, `rndis_host`, `cdc_ncm`, `cdc_ether`, `ipheth`, `asix`, `ax88179_178a`) with plug-and-play DHCP on the OTG port (`dr_mode = "host"`).
 
 ---
 
@@ -118,34 +118,51 @@ python3 darkosen_k36.py check
 ### 2. Build & Flash a New SD Card in One Command (16 GB / 32 GB / 64 GB / 128 GB+)
 Download and extract `ArkOS_K36_v2.0_08112025.img` and `dArkOSen_R36_11112026.img` anywhere on your PC (no need to copy them into this folder):
 ```bash
-sudo python3 darkosen_k36.py build \
+sudo ./darkosen-k36 build \
   --device /dev/sda \
   --k36 /path/to/ArkOS_K36_v2.0_08112025.img \
   --darkos /path/to/dArkOSen_R36_11112026.img
 ```
-*(Optional flags: `--rootfs-gb 9.5`, `--experimental-ram`, `--timezone UTC`, `--dry-run`.)*
+*(Optional flags: `--board v20-amp|rk3326-noamp`, `--panel panel1..panel6`, `--from-dtb /path/to/original_boot`, `--ram-mhz 528|450|328`, `--rootfs-gb 9.5`, `--timezone UTC`, `--dry-run`.)*
 
 ### 3. Patch an Existing Hybrid SD Card
 ```bash
-sudo python3 darkosen_k36.py patch --device /dev/sda
+sudo ./darkosen-k36 patch --device /dev/sda
 ```
 
-### 4. Resize an Existing 12 GB `ROOTFS` Card to 9.5 GB `ROOTFS`
+### 4. How to Identify Your Board & Screen Panel (Even When Stock OS Lies!)
+Clone firmwares often mislabel DTBs, **but the raw MIPI-DSI init sequence bytes inside a working DTB never lie**:
+1. **If you have a backup of your original working `BOOT` folder (or `.dtb`):**
+   ```bash
+   # Instantly fingerprint real board (v20-amp vs rk3326-noamp) and panel (panel1..panel6)
+   ./darkosen-k36 detect-dtb /path/to/original_boot_folder
+
+   # Or build/patch auto-detecting everything directly from it:
+   sudo ./darkosen-k36 patch --device /dev/sda --from-dtb /path/to/original_boot_folder
+   ```
+2. **If you have NO backup and get a black screen on first boot:**
+   - All **12 pre-compiled DTBs** (`v20-amp` & `rk3326-noamp` × `panel1..panel6`) are placed inside `BOOT/panels/` (accessible on Windows, macOS, Linux, or an Android phone!).
+   - Simply copy `rk3326-noamp_panel2.dtb` (or `panel3..6`) from `BOOT/panels/` to the root of `BOOT` as `rf3536k4ka.dtb`. On a booted handheld, you can also switch profiles anytime via **Options → Tools → `Trocar_Painel_e_Placa`**.
+
+### 5. Resize an Existing 12 GB `ROOTFS` Card to 9.5 GB `ROOTFS`
 ```bash
-sudo python3 darkosen_k36.py resize --device /dev/sda --rootfs-gb 9.5
+sudo ./darkosen-k36 resize --device /dev/sda --rootfs-gb 9.5
 ```
 
-### 5. [Experimental] Unlock Higher RAM Frequencies (`450 / 528 / 666 MHz`)
-By default, `darkosen-k36` keeps the Xinyuwei RAM safely locked at `328 MHz`. To test whether your silicon can handle higher memory bandwidth (**tested stable up to `528 MHz` on our batch `2549` unit!**) after boot:
+### 6. Post-Boot RAM Clock Management (`328 MHz` Boot → `528 MHz` System)
+By default, every card boots safely at **`328 MHz`** and automatically promotes RAM to **`528 MHz`** in userspace (with crash-loop protection). You can change the post-boot clock from your PC or handheld:
 
 ```bash
-# Enable experimental RAM frequencies (still boots safely at 328 MHz)
-sudo python3 darkosen_k36.py ram-mode --device /dev/sda --mode experimental
+# Recommended default (328 MHz boot -> 528 MHz runtime)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode standard
 
-# Revert back to locked 328 MHz DTB at any time
-sudo python3 darkosen_k36.py ram-mode --device /dev/sda --mode safe
+# Conservative mode (locked 328 MHz)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode safe
+
+# Experimental (also unlocks 666 MHz OPP in DTB for manual testing)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode experimental
 ```
-> **Note:** On the handheld, open **Options → Tools → `Testar_RAM_Frequencia`**. Changes are **temporary** and include a 64 MB SHA-256 test — if the board freezes at a higher clock, simply reboot to return automatically to `328 MHz`.
+> **Note:** You can also edit `BOOT/ram_freq.txt` in any text editor (`528000000`, `450000000`, or `328000000`) or open **Options → Tools → `Testar_RAM_Frequencia`** on the handheld.
 
 ---
 

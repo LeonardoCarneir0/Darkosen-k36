@@ -68,12 +68,12 @@ Os scripts de particionamento leem automaticamente o total exato de setores do s
 1. **Debian 13 (`glibc 2.41`) sobre Kernel `5.10.160` limpo:** `ROOTFS` convertido de `btrfs` para `ext4` (sem `orphan_file`/`metadata_csum_seed` para compatibilidade total com o `e2fsck` do `uInitrd`) + módulos do Kernel `5.10.160` transplantados para `/usr/lib/modules/`.
 2. **Montagem de `/roms` (`exFAT`) sem cair em `Emergency Mode`:** Transplante da `libfuse.so.2.9.9` (`aarch64-linux-gnu`) necessária para o `mount.exfat-fuse` rodar no Debian 13 (que traz apenas `libfuse3.so.4`), somado à flag `nofail` no `/etc/fstab`.
 3. **Aceleração Gráfica Mali-G31 (`UK 11.38`):** Alinhamento dos links `libMali.so` (64-bit e 32-bit) para `libmali-bifrost-g31-rxp0-gbm.so` (`r13p0` / **UK 11.38**), eliminando o erro `file /dev/mali0 is not of a compatible version (user 10.6, kernel 11.38)`.
-4. **Trava Segura de RAM (`328 MHz`) + ZRam `512 MB` (`lz4`):** Desativa `opp-450000000` e `opp-528000000` no DTB calibrado, trava `/etc/dmc-settings.conf` em `328000000` e ativa 512 MB de swap ZRam (`lz4`) no boot.
-5. **Controles (`play_joystick`) e Botões A/B:** Injeta o GUID do `play_joystick` no EmulationStation, RetroArch 64/32-bit, `gamecontrollerdb.txt` do sistema e PortMaster, `buttonmon.sh`, `ogage` e `fn_menu_watcher.sh`; define `InvertButtons = false` (`A` confirma, `B` volta).
-6. **Áudio Calibrado (`RK817` + USB-C DAC) sem Estourar:** Atenuação de hardware no DTB em **`spk-volume = <0x23>;`** (`-13,1 dB`) + limitador `220/255` e roteamento automático no `hp_autoswitch.service` (prioridade: DAC USB-C → Fone P2 3,5 mm → Alto-falante interno).
-7. **Relógio Persistente (sem Bateria RTC) e Fuso Automático:** Herda automaticamente o fuso horário do PC onde você rodar o script (funciona em qualquer país; também pode ser alterado direto no portátil em **Options → System → Change Time** ou **Start → System Settings → Date and Time**) e instala o `save-clock.service` para salvar a hora ao desligar.
-8. **Logos do dArkOSen no Boot e na Bateria:** `logo.bmp` em `640×480` 24-bit com o cabeçalho BMP exato do U-Boot do K36 + novos ícones `battery_0..5.bmp` / `battery_fail.bmp` (`220×110`).
-9. **USB Tethering (Android & iPhone) + Adaptadores USB Ethernet na Porta OTG:** Módulos `.ko` compilados sob medida para o Kernel `5.10.160` (`usbnet`, `rndis_host`, `cdc_ncm`, `cdc_ether`, `ipheth`, `asix`, `ax88179_178a`) + regra `udev` plug-and-play com DHCP automático mantendo `dr_mode = "host"`.
+4. **Boot Seguro de RAM em `328 MHz` → Promoção Automática para `528 MHz` no Sistema (+ ZRam `512 MB` `lz4`):** O U-Boot e o Kernel iniciam com segurança em `328 MHz`, e o serviço `k36-ram-autoset.service` promove a RAM em etapas (`328 → 450 → 528 MHz`, +61% de banda, sem o `666 MHz` instável) com teste SHA-256 e proteção anti-bootloop (se travar, reverte sozinho para `328 MHz`).
+5. **Suporte Multi-Placa (`RK3326-S` e `RK3326` Original + Xinyuwei) & Painéis `Panel 1..6`:** Perfis dedicados para placas com amplificador externo (`--board v20-amp`, `spk-volume = 0x23`) e placas `R36S Clone Type 1` com `RK3326` original sem amp externo (`--board rk3326-noamp`, Class-D interno `0x03`), detector automático de DTB (`detect-dtb` / `--from-dtb`) que lê os bytes reais MIPI-DSI sem depender de nomes falsos do sistema, e **12 DTBs prontos em `BOOT/panels/`** para recuperação rápida no Windows/Mac/Celular.
+6. **Controles (`play_joystick`), Botões A/B e Calibrador ao Vivo:** Injeta o GUID do `play_joystick` no EmulationStation, RetroArch 64/32-bit, `gamecontrollerdb.txt` do sistema e PortMaster, `buttonmon.sh`, `ogage` e `fn_menu_watcher.sh`; inclui `Calibrar_e_Testar_Analogicos.sh` direto no console.
+7. **Áudio Calibrado (`RK817` + USB-C DAC) sem Estourar:** Atenuação calibrada por perfil de placa + roteamento automático no `hp_autoswitch.service` (prioridade: DAC USB-C → Fone P2 3,5 mm → Alto-falante interno).
+8. **Relógio Persistente (sem Bateria RTC) e Fuso Automático:** Herda automaticamente o fuso horário do PC onde você rodar o script (também pode ser alterado no portátil em **Options → System → Change Time**) e instala o `save-clock.service`.
+9. **Logos do dArkOSen + USB Tethering (Android & iPhone) + USB Ethernet:** Logos `640×480` + módulos `.ko` compilados para o Kernel `5.10.160` (`usbnet`, `rndis_host`, `cdc_ncm`, `cdc_ether`, `ipheth`, `asix`, `ax88179_178a`) com DHCP plug-and-play na porta OTG (`dr_mode = "host"`).
 
 ---
 
@@ -118,34 +118,51 @@ python3 darkosen_k36.py check
 ### 2. Gravar um cartão SD do zero em um único comando (16 GB / 32 GB / 64 GB / 128 GB+)
 Baixe e descompacte `ArkOS_K36_v2.0_08112025.img` e `dArkOSen_R36_11112026.img` em qualquer pasta do seu PC (não precisa copiar para dentro do projeto):
 ```bash
-sudo python3 darkosen_k36.py build \
+sudo ./darkosen-k36 build \
   --device /dev/sda \
   --k36 /caminho/para/ArkOS_K36_v2.0_08112025.img \
   --darkos /caminho/para/dArkOSen_R36_11112026.img
 ```
-*(Flags opcionais: `--rootfs-gb 9.5`, `--experimental-ram`, `--timezone UTC`, `--dry-run`.)*
+*(Flags opcionais: `--board v20-amp|rk3326-noamp`, `--panel panel1..panel6`, `--from-dtb /caminho/para/boot_original`, `--ram-mhz 528|450|328`, `--rootfs-gb 9.5`, `--timezone UTC`, `--dry-run`.)*
 
 ### 3. Aplicar apenas as correções mais recentes em um cartão já gravado
 ```bash
-sudo python3 darkosen_k36.py patch --device /dev/sda
+sudo ./darkosen-k36 patch --device /dev/sda
 ```
 
-### 4. Redimensionar um cartão de 12 GB `ROOTFS` para 9.5 GB `ROOTFS`
+### 4. Como saber qual é a sua Placa e Painel de Tela (mesmo quando o sistema original mente!)
+Sistemas clones costumam renomear DTBs de forma genérica, mas **os bytes hexadecimais da sequência MIPI-DSI dentro do DTB que dava vídeo nunca mentem**:
+1. **Se você tem backup da pasta `BOOT` (ou `.dtb`) original que funcionava:**
+   ```bash
+   # Descobre na hora a placa real (v20-amp vs rk3326-noamp) e o painel real (panel1..panel6)
+   ./darkosen-k36 detect-dtb /caminho/para/pasta_boot_original
+
+   # Ou já grava/atualiza detectando tudo automaticamente:
+   sudo ./darkosen-k36 patch --device /dev/sda --from-dtb /caminho/para/pasta_boot_original
+   ```
+2. **Se você NÃO tem backup nenhum e a tela ficou preta ao ligar:**
+   - Todos os **12 DTBs** (`v20-amp` e `rk3326-noamp` × `panel1..panel6`) já ficam salvos prontos dentro da partição `BOOT/panels/` (visível no Windows, Mac, Linux ou até no celular!).
+   - Basta abrir `BOOT/panels/`, copiar `rk3326-noamp_panel2.dtb` (ou `panel3..6`) para a raiz da `BOOT` renomeando para `rf3536k4ka.dtb` (veja `LEIA-ME_PAINEIS_TELA.txt` na partição `BOOT`). No console com tela ligada, você também pode trocar a qualquer momento em **Options → Tools → `Trocar_Painel_e_Placa`**.
+
+### 5. Redimensionar um cartão de 12 GB `ROOTFS` para 9.5 GB `ROOTFS`
 ```bash
-sudo python3 darkosen_k36.py resize --device /dev/sda --rootfs-gb 9.5
+sudo ./darkosen-k36 resize --device /dev/sda --rootfs-gb 9.5
 ```
 
-### 5. [Experimental] Destravar Frequências Maiores de RAM (`450 / 528 / 666 MHz`)
-Por padrão, o `darkosen-k36` mantém a RAM Xinyuwei travada com segurança em `328 MHz`. Se quiser testar se o chip da sua placa aguenta frequências maiores (**testado estável até `528 MHz` na nossa unidade lote `2549`!**) depois do boot:
+### 6. Gerenciamento de Clock da RAM (`328 MHz` no Boot → `528 MHz` no Sistema)
+Por padrão, todo cartão inicia o boot com segurança em **`328 MHz`** e sobe automaticamente para **`528 MHz`** ao entrar no sistema (com guarda anti-bootloop). Se quiser ajustar pelo PC ou pelo portátil:
 
 ```bash
-# Ativar frequências experimentais de RAM (o boot continua seguro em 328 MHz)
-sudo python3 darkosen_k36.py ram-mode --device /dev/sda --mode experimental
+# Padrão recomendado (boot 328 MHz -> sistema 528 MHz)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode standard
 
-# Reverter para o DTB travado em 328 MHz a qualquer momento
-sudo python3 darkosen_k36.py ram-mode --device /dev/sda --mode safe
+# Modo conservador (328 MHz fixo)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode safe
+
+# Experimental (também destrava 666 MHz no DTB para testes manuais)
+sudo ./darkosen-k36 ram-mode --device /dev/sda --mode experimental
 ```
-> **Nota:** No portátil, abra **Options → Tools → `Testar_RAM_Frequencia`**. A alteração é **temporária** e inclui um teste SHA-256 de 64 MB — se travar em alguma frequência, basta reiniciar para voltar automaticamente para `328 MHz`.
+> **Nota:** Você também pode editar o número dentro de `BOOT/ram_freq.txt` no Bloco de Notas (`528000000`, `450000000` ou `328000000`) ou abrir **Options → Tools → `Testar_RAM_Frequencia`** no portátil.
 
 ---
 
