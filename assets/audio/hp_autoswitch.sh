@@ -14,6 +14,10 @@ log() { echo "hp_autoswitch: $*"; }
 RE_J="name='Headphone Jack'[^:]*: values=(on|off)"
 RE_P="numid=([0-9]+),iface=MIXER,name='Playback Path'[^:]*: values=([0-9]+)"
 RE_V="name='Playback Volume'[^:]*: values=([0-9]+),([0-9]+)"
+if [ -f /etc/default/hp_autoswitch ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/hp_autoswitch 2>/dev/null || true
+fi
 MAX_SPK_VOL="${HPAS_MAX_SPK_VOL:-220}"
 
 ASOUNDRC_ARK="/home/ark/.asoundrc"

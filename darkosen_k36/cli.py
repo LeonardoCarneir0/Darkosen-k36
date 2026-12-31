@@ -11,11 +11,13 @@ from . import __version__
 from .builder import (
     cmd_build,
     cmd_check,
+    cmd_detect_dtb,
     cmd_patch,
     cmd_prepare_overlay,
     cmd_ram_mode,
     cmd_resize,
 )
+from .config import BOARD_PROFILES, PANEL_CHOICES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="darkosen_k36.py",
         description=(
             "Unified hybrid dArkOSen (Debian 13) + ArkOS K36 (Kernel 5.10.160) "
-            "SD card tool for R36S-V20 2025-05-18 (2549) / K36."
+            "SD card tool for R36S-V20 (2549) / K36 / Clone Type 1 (RK3326 & RK3326-S + Xinyuwei RAM)."
         ),
     )
     parser.add_argument("-V", "--version", action="version", version=f"darkosen-k36 {__version__}")
@@ -31,6 +33,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="Verify Linux/WSL tools, kernel btrfs support, and repository assets")
     p_check.set_defaults(func=cmd_check)
+
+    p_detect = sub.add_parser(
+        "detect-dtb",
+        help="Identify real board profile (v20-amp vs rk3326-noamp) and screen panel (panel1..6) from an original DTB or BOOT folder",
+    )
+    p_detect.add_argument("path", help="Path to original .dtb file or extracted BOOT directory")
+    p_detect.set_defaults(func=cmd_detect_dtb)
 
     def add_common(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("-d", "--device", required=True, help="Target SD card block device (e.g. /dev/sda or /dev/sdb)")
@@ -41,39 +50,69 @@ def build_parser() -> argparse.ArgumentParser:
         )
         sp.add_argument("--dry-run", action="store_true", help="Simulate all operations without modifying disks or files")
 
+    def add_hardware_profile_args(sp: argparse.ArgumentParser, *, default_board: Optional[str]) -> None:
+        sp.add_argument(
+            "--board",
+            choices=tuple(BOARD_PROFILES.keys()),
+            default=default_board,
+            help=(
+                "Hardware audio/board profile: 'v20-amp' (V20 2549 / K36 with external speaker amp, spk 0x23) "
+                "or 'rk3326-noamp' (Original RK3326 Clone Type 1 + Xinyuwei RAM without external amp, Class-D 0x03)"
+            ),
+        )
+        sp.add_argument(
+            "--panel",
+            choices=PANEL_CHOICES,
+            default="panel1" if default_board is not None else None,
+            help="MIPI-DSI display panel variant (panel1 .. panel6). All 12 recovery DTBs are also placed in BOOT/panels/.",
+        )
+        sp.add_argument(
+            "--from-dtb",
+            help="Auto-detect --board and --panel directly from an original stock/clone .dtb file or BOOT folder",
+        )
+        sp.add_argument(
+            "--ram-mhz",
+            type=int,
+            choices=(328, 450, 528),
+            default=528,
+            help="Post-boot runtime RAM frequency in MHz (boot always starts safely at 328 MHz; default: 528)",
+        )
+        sp.add_argument(
+            "--experimental-ram",
+            action="store_true",
+            help="Also unlock unstable 666 MHz OPP in the DTB for temporary manual testing",
+        )
+
     p_build = sub.add_parser("build", help="Build and flash a hybrid SD card from scratch (supports >= 16 GB cards)")
     add_common(p_build)
     p_build.add_argument("--k36", help="Path to ArkOS_K36 .img file (auto-detected if placed in cache/ or repo root)")
     p_build.add_argument("--darkos", help="Path to dArkOSen .img file (auto-detected if placed in cache/ or repo root)")
     p_build.add_argument("--rootfs-gb", type=float, default=9.5, help="ROOTFS ext4 partition size in GiB (default: 9.5)")
     p_build.add_argument("--timezone", help="Override target timezone (e.g. UTC, America/New_York). Defaults to host timezone.")
-    p_build.add_argument(
-        "--experimental-ram",
-        action="store_true",
-        help="Install experimental 328/450/528/666 MHz DTB + Testar_RAM_Frequencia.sh",
-    )
+    add_hardware_profile_args(p_build, default_board="v20-amp")
     p_build.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation prompt")
     p_build.set_defaults(func=cmd_build)
 
     p_patch = sub.add_parser(
         "patch",
-        help="Apply latest kernel/DTB/audio/A-B/logos/clock patches to an existing hybrid SD card",
+        help="Apply latest kernel/DTB/audio/RAM-528/USB-tethering/controls patches to an existing hybrid SD card",
     )
     add_common(p_patch)
     p_patch.add_argument("--timezone", help="Override target timezone (default: host timezone)")
-    p_patch.add_argument(
-        "--experimental-ram",
-        action="store_true",
-        help="Use experimental 328/450/528/666 MHz DTB instead of safe 328 MHz DTB",
-    )
+    add_hardware_profile_args(p_patch, default_board=None)
     p_patch.set_defaults(func=cmd_patch)
 
     p_ram = sub.add_parser(
         "ram-mode",
-        help="Switch an existing SD card between safe (328 MHz) and experimental (450/528/666 MHz) RAM DTB",
+        help="Switch post-boot RAM clock profile on an existing SD card (safe=328 MHz, standard=528 MHz, experimental=666 MHz DTB)",
     )
     add_common(p_ram)
-    p_ram.add_argument("--mode", choices=["safe", "experimental"], required=True, help="RAM DTB profile to install")
+    p_ram.add_argument(
+        "--mode",
+        choices=["safe", "standard", "experimental"],
+        required=True,
+        help="RAM profile: 'safe' (328 MHz), 'standard' (328 boot -> 528 MHz), or 'experimental' (unlock 666 MHz DTB)",
+    )
     p_ram.set_defaults(func=cmd_ram_mode)
 
     p_resize = sub.add_parser("resize", help="Resize ROOTFS ext4 partition and expand EASYROMS exFAT preserving data")

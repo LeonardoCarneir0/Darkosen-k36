@@ -1,6 +1,6 @@
 """
 Centralized configuration, directory layout, partition geometry constants,
-and system configuration templates for darkosen-k36.
+board/panel hardware profiles, and system configuration templates for darkosen-k36.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ BATTERY_BMPS_DIR = LOGOS_DIR / "battery_bmps"
 CONTROLS_DIR = ASSETS_DIR / "controls"
 DEVICE_TOOLS_DIR = ASSETS_DIR / "device_tools"
 DTB_DIR = ASSETS_DIR / "dtb"
+PANELS_JSON = DTB_DIR / "panels_type1.json"
 KERNEL_DIR = ASSETS_DIR / "kernel"
 KERNEL_MODULES_ARCHIVE = KERNEL_DIR / "modules-5.10.160.tar.zst"
 NETWORK_DIR = ASSETS_DIR / "network"
@@ -32,8 +33,27 @@ P1_START = 32768       # 16 MiB offset (after Rockchip bootloader stack)
 P1_END = 1056767       # +500 MiB (BOOT FAT16 partition)
 P2_START = 1056768     # Start of ROOTFS (ext4)
 
+# Supported Clone Type 1 / V20 / K36 board profiles (both RK3326-S and original RK3326 + Xinyuwei RAM)
+BOARD_PROFILES: dict[str, dict[str, object]] = {
+    "v20-amp": {
+        "label": "R36S-V20 2025-05-18 (2549) / K36 (RK3326-S or RK3326, external speaker amp)",
+        "spk_volume_hex": "0x23",   # -13.125 dB hardware attenuation to avoid external amp clipping
+        "max_spk_vol": 220,         # ALSA software ceiling (220/255)
+        "use_ext_amp": True,
+    },
+    "rk3326-noamp": {
+        "label": "R36S Clone Type 1 (Original RK3326 + Xinyuwei RAM, internal RK817 Class-D speaker)",
+        "spk_volume_hex": "0x03",   # Full clean gain for direct RK817 Class-D speaker drive
+        "max_spk_vol": 245,         # Higher ALSA ceiling since there is no external amplifier stage
+        "use_ext_amp": False,
+    },
+}
+
+PANEL_CHOICES: tuple[str, ...] = ("panel1", "panel2", "panel3", "panel4", "panel5", "panel6")
+
 REQUIRED_HOST_TOOLS: tuple[str, ...] = (
     "dd",
+    "dtc",
     "gdisk",
     "mkfs.ext4",
     "mkfs.exfat",
@@ -50,7 +70,10 @@ REQUIRED_HOST_TOOLS: tuple[str, ...] = (
 
 REQUIRED_ASSETS: tuple[Path, ...] = (
     DTB_DIR / "rf3536k4ka.dtb",
+    DTB_DIR / "rf3536k4ka_calibrated.dts",
     DTB_DIR / "rf3536k4ka_ram_test_666.dtb",
+    DTB_DIR / "rf3536k4ka_ram_test_666.dts",
+    PANELS_JSON,
     LOGOS_DIR / "darkosen_logo_640x480.bmp",
     KERNEL_MODULES_ARCHIVE,
     AUDIO_DIR / "asound.state.k36",
@@ -63,10 +86,13 @@ REQUIRED_ASSETS: tuple[Path, ...] = (
     SYSTEM_DIR / "libs/aarch64/libfuse.so.2.9.9",
     SYSTEM_DIR / "bin/mount.exfat-fuse",
     SYSTEM_DIR / "bin/change_time_k36.sh",
+    SYSTEM_DIR / "bin/k36_ram_autoset.sh",
+    SYSTEM_DIR / "etc/k36-ram-autoset.service",
     DEVICE_TOOLS_DIR / "Calibrar_e_Testar_Analogicos.sh",
     DEVICE_TOOLS_DIR / "Diagnostico_Hardware_Real.sh",
     DEVICE_TOOLS_DIR / "Diagnostico_WiFi.sh",
     DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",
+    DEVICE_TOOLS_DIR / "Trocar_Painel_e_Placa.sh",
 )
 
 PJ_GCDB_LINE = (
@@ -98,6 +124,11 @@ ZRAM_ALGORITHM=lz4
 """
 
 FIXVOLUME_SH = """#!/bin/bash
+MAX_VOL=220
+if [ -f /etc/default/hp_autoswitch ]; then
+    . /etc/default/hp_autoswitch 2>/dev/null || true
+    [ -n "${HPAS_MAX_SPK_VOL:-}" ] && MAX_VOL="$HPAS_MAX_SPK_VOL"
+fi
 if ls /proc/asound/card[1-9]*/pcm0p >/dev/null 2>&1; then
     amixer -c 0 cset iface=MIXER,name='Playback Path' OFF >/dev/null 2>&1 || true
 elif amixer -c 0 contents 2>/dev/null | grep -A2 "name='Headphone Jack'" | grep -q "values=on"; then
@@ -106,7 +137,7 @@ else
     amixer -c 0 cset iface=MIXER,name='Playback Path' SPK >/dev/null 2>&1 || true
 fi
 amixer -c 0 cset iface=MIXER,name='Speaker Switch' on >/dev/null 2>&1 || true
-amixer -c 0 cset iface=MIXER,name='Playback Volume' 220,220 >/dev/null 2>&1 || true
+amixer -c 0 cset iface=MIXER,name='Playback Volume' "${MAX_VOL},${MAX_VOL}" >/dev/null 2>&1 || true
 exit 0
 """
 

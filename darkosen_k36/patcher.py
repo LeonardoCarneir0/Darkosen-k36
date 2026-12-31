@@ -7,21 +7,23 @@ from __future__ import annotations
 
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Optional
 
 from .config import (
     AUDIO_DIR,
     BATTERY_BMPS_DIR,
+    BOARD_PROFILES,
     CONTROLS_DIR,
     DEVICE_TOOLS_DIR,
-    DTB_DIR,
     EXTLINUX_CONF,
     FIXVOLUME_SH,
     FSTAB_CONTENT,
     KERNEL_MODULES_ARCHIVE,
     LOGOS_DIR,
     NETWORK_DIR,
+    PANEL_CHOICES,
     PJ_GCDB_LINE,
     SAVE_CLOCK_SERVICE,
     SPKTOGGLE_SH,
@@ -29,9 +31,9 @@ from .config import (
     ZRAM_CONF,
     find_cached_file,
 )
+from .overlay_extractor import compile_configured_dtb
 from .utils import (
     detect_host_timezone,
-    die,
     info,
     run,
     safe_copy_file,
@@ -39,6 +41,32 @@ from .utils import (
     warn,
     write_text,
 )
+
+PANEL_RECOVERY_README = """========================================================================
+ darkosen-k36 — RECUPERACAO RAPIDA DE TELA PRETA / PAINEL (SEM LINUX)
+========================================================================
+Se o seu R36S (RK3326 ou RK3326-S + RAM Xinyuwei) ligou o LED, deu som,
+mas a tela ficou PRETA, BRANCA ou COM LISTRAS:
+
+1. Abra a pasta "panels" aqui dentro da particao BOOT (no Windows/Mac/Celular).
+2. Escolha um dos arquivos DTB abaixo conforme a sua placa:
+   - Placa R36S Clone Type 1 (RK3326 sem amplificador externo):
+       rk3326-noamp_panel1.dtb  ..  rk3326-noamp_panel6.dtb
+   - Placa R36S-V20 2025-05-18 / K36 (com amplificador externo):
+       v20-amp_panel1.dtb       ..  v20-amp_panel6.dtb
+3. Copie o arquivo escolhido para a RAIZ da particao BOOT e renomeie para:
+       rf3536k4ka.dtb
+   (Se quiser, copie tambem como rf3536k3ka.dtb).
+4. Ejete o cartao e ligue o console!
+
+DICA DE CLOCK DA RAM (arquivo ram_freq.txt na raiz do BOOT):
+- O console SEMPRE inicia o boot com seguranca em 328 MHz e sobe para
+  528 MHz ao entrar no sistema (padrao em ram_freq.txt = 528000000).
+- Caso o chip de RAM da sua unidade seja mais fraco e trave no menu,
+  abra o arquivo "ram_freq.txt" no Bloco de Notas e mude para:
+      450000000   (450 MHz)   ou   328000000   (328 MHz fixo)
+========================================================================
+"""
 
 
 def patch_retroarch_cfgs(mnt_root: Path, *, dry_run: bool = False) -> None:
@@ -75,7 +103,6 @@ def patch_retroarch_cfgs(mnt_root: Path, *, dry_run: bool = False) -> None:
             warn(f"RetroArch config not found, skipping: {target_cfg}")
             continue
         k36_in = load_k36_inputs(k36_cfg) if k36_cfg.exists() else {}
-        # Preserve user's on-device analog & A/B/X/Y calibration if Calibrar_e_Testar_Analogicos.sh was run
         if (Path(str(target_cfg) + ".bak_cal")).exists():
             for cal_key in list(k36_in.keys()):
                 if cal_key.endswith(
@@ -115,19 +142,42 @@ def patch_retroarch_cfgs(mnt_root: Path, *, dry_run: bool = False) -> None:
 def apply_boot_files(
     mnt_boot: Path,
     *,
-    experimental_ram: bool,
+    board: str = "v20-amp",
+    panel: str = "panel1",
+    ram_target_hz: int = 528000000,
+    experimental_ram: bool = False,
     dry_run: bool = False,
 ) -> None:
-    dtb_name = "rf3536k4ka_ram_test_666.dtb" if experimental_ram else "rf3536k4ka.dtb"
-    dtb_src = DTB_DIR / dtb_name
-    if not dtb_src.exists():
-        die(f"Required DTB not found: {dtb_src}")
-
     if not dry_run and (mnt_boot / "rf3536k4ka.dtb").exists():
         shutil.copy2(mnt_boot / "rf3536k4ka.dtb", mnt_boot / "rf3536k4ka.dtb.orig")
 
-    safe_copy_file(dtb_src, mnt_boot / "rf3536k4ka.dtb", 0o644, dry_run=dry_run)
-    safe_copy_file(dtb_src, mnt_boot / "rf3536k3ka.dtb", 0o644, dry_run=dry_run)
+    # 1. Pre-generate all 12 board × panel DTBs into BOOT/panels/ so any Windows/Mac user
+    #    can recover from a black screen by simply renaming a file on the FAT partition!
+    panels_dir = mnt_boot / "panels"
+    if dry_run:
+        info(f"[dry-run] compile active DTB (board={board}, panel={panel}, experimental_ram={experimental_ram})")
+        info(f"[dry-run] pre-generate 12 recovery DTBs in {panels_dir}/ (v20-amp & rk3326-noamp × panel1..6)")
+    else:
+        panels_dir.mkdir(parents=True, exist_ok=True)
+        for b_id in BOARD_PROFILES:
+            for p_id in PANEL_CHOICES:
+                compile_configured_dtb(
+                    board=b_id,
+                    panel=p_id,
+                    experimental_ram=experimental_ram,
+                    out_dtb=panels_dir / f"{b_id}_{p_id}.dtb",
+                )
+        active_src = panels_dir / f"{board}_{panel}.dtb"
+        safe_copy_file(active_src, mnt_boot / "rf3536k4ka.dtb", 0o644, dry_run=False)
+        safe_copy_file(active_src, mnt_boot / "rf3536k3ka.dtb", 0o644, dry_run=False)
+
+    write_text(mnt_boot / "k36_profile.txt", f"BOARD={board}\nPANEL={panel}\n", 0o644, dry_run=dry_run)
+    write_text(mnt_boot / "LEIA-ME_PAINEIS_TELA.txt", PANEL_RECOVERY_README, 0o644, dry_run=dry_run)
+
+    # Preserve existing user /boot/ram_freq.txt on patch unless absent
+    ram_freq_file = mnt_boot / "ram_freq.txt"
+    if dry_run or not ram_freq_file.exists():
+        write_text(ram_freq_file, f"{ram_target_hz}\n", 0o644, dry_run=dry_run)
 
     # Optional clean kernel override if extracted locally in cache/ or root
     img_override = find_cached_file("Image_arkos_k36")
@@ -191,6 +241,8 @@ def install_kernel_modules(mnt_root: Path, *, dry_run: bool = False) -> None:
 def apply_rootfs_patches(
     mnt_root: Path,
     *,
+    board: str = "v20-amp",
+    ram_target_hz: int = 528000000,
     timezone: Optional[str],
     full_transplant: bool,
     dry_run: bool = False,
@@ -274,8 +326,7 @@ def apply_rootfs_patches(
                 if "19000f6a706c61795f6a6f7973746900" not in cur:
                     gcdb.write_text(cur.rstrip("\n") + "\n" + PJ_GCDB_LINE + "\n")
 
-        # 6. Safe RAM / CPU clocks, fstab, ZRam 512MB lz4
-        write_text(mnt_root / "etc/dmc-settings.conf", "FREQ=328000000\n", 0o644, dry_run=dry_run)
+        # 6. CPU clocks, fstab, ZRam 512MB lz4
         write_text(mnt_root / "etc/cpu-settings.conf", "GOV=ondemand\nFREQ=1296000\n", 0o644, dry_run=dry_run)
         write_text(mnt_root / "etc/fstab", FSTAB_CONTENT, 0o644, dry_run=dry_run)
         write_text(mnt_root / "etc/zram.conf", ZRAM_CONF, 0o644, dry_run=dry_run)
@@ -294,6 +345,32 @@ def apply_rootfs_patches(
         safe_symlink("/roms/themes", mnt_root / "etc/emulationstation/themes", dry_run=dry_run)
 
     # Always applied (both build & patch):
+    # Post-boot automatic RAM promotion service (328 MHz boot -> 528 MHz runtime with crash-loop guard)
+    dmc_gov = "dmc_ondemand" if ram_target_hz <= 328000000 else "performance"
+    write_text(
+        mnt_root / "etc/dmc-settings.conf",
+        f"FREQ={ram_target_hz}\nDMC_GOV={dmc_gov}\n",
+        0o644,
+        dry_run=dry_run,
+    )
+    safe_copy_file(
+        SYSTEM_DIR / "bin/k36_ram_autoset.sh",
+        mnt_root / "usr/local/bin/k36_ram_autoset.sh",
+        0o755,
+        dry_run=dry_run,
+    )
+    if safe_copy_file(
+        SYSTEM_DIR / "etc/k36-ram-autoset.service",
+        mnt_root / "etc/systemd/system/k36-ram-autoset.service",
+        0o644,
+        dry_run=dry_run,
+    ):
+        safe_symlink(
+            "/etc/systemd/system/k36-ram-autoset.service",
+            mnt_root / "etc/systemd/system/multi-user.target.wants/k36-ram-autoset.service",
+            dry_run=dry_run,
+        )
+
     # Mali UK 11.38 symlinks
     safe_symlink(
         "libmali-bifrost-g31-rxp0-gbm.so",
@@ -319,7 +396,15 @@ def apply_rootfs_patches(
             dry_run=dry_run,
         )
 
-    # Audio state & automatic routing (RK817 + USB-C DAC)
+    # Audio state, board speaker ceiling, & automatic routing (RK817 + USB-C DAC)
+    bprof = BOARD_PROFILES.get(board, BOARD_PROFILES["v20-amp"])
+    max_spk_vol = int(bprof["max_spk_vol"])
+    write_text(
+        mnt_root / "etc/default/hp_autoswitch",
+        f"HPAS_MAX_SPK_VOL={max_spk_vol}\n",
+        0o644,
+        dry_run=dry_run,
+    )
     safe_copy_file(AUDIO_DIR / "asound.state.k36", mnt_root / "var/local/asound.state", 0o644, dry_run=dry_run)
     safe_copy_file(
         AUDIO_DIR / "asound.state.k36",
@@ -414,7 +499,7 @@ def populate_easyroms(
     mnt_roms: Path,
     tmp_src: Path,
     *,
-    experimental_ram: bool,
+    experimental_ram: bool = False,
     dry_run: bool = False,
 ) -> None:
     if not dry_run and (tmp_src / "roms.tar").exists():
@@ -440,31 +525,20 @@ def populate_easyroms(
             check=False,
         )
 
-    safe_copy_file(
-        DEVICE_TOOLS_DIR / "Calibrar_e_Testar_Analogicos.sh",
-        mnt_roms / "tools/Calibrar_e_Testar_Analogicos.sh",
-        0o755,
-        dry_run=dry_run,
-    )
-    safe_copy_file(
-        DEVICE_TOOLS_DIR / "Diagnostico_Hardware_Real.sh",
-        mnt_roms / "tools/Diagnostico_Hardware_Real.sh",
-        0o755,
-        dry_run=dry_run,
-    )
-    safe_copy_file(
-        DEVICE_TOOLS_DIR / "Diagnostico_WiFi.sh",
-        mnt_roms / "tools/Diagnostico_WiFi.sh",
-        0o755,
-        dry_run=dry_run,
-    )
-    if experimental_ram:
+    for tool_name in (
+        "Calibrar_e_Testar_Analogicos.sh",
+        "Diagnostico_Hardware_Real.sh",
+        "Diagnostico_WiFi.sh",
+        "Testar_RAM_Frequencia.sh",
+        "Trocar_Painel_e_Placa.sh",
+    ):
         safe_copy_file(
-            DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",
-            mnt_roms / "tools/Testar_RAM_Frequencia.sh",
+            DEVICE_TOOLS_DIR / tool_name,
+            mnt_roms / "tools" / tool_name,
             0o755,
             dry_run=dry_run,
         )
+
     for pm_sub in ("tools/PortMaster", "ports/PortMaster"):
         safe_copy_file(
             CONTROLS_DIR / "pmk36/control.txt",

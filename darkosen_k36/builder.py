@@ -1,7 +1,6 @@
 """
-High-level command handlers: environment check, full SD card build,
-live SD card patching, RAM frequency mode toggle, partition resizing,
-and overlay extraction.
+High-level command handlers: environment check, DTB auto-detector, full SD card build,
+live SD card patching, RAM frequency mode toggle, partition resizing, and overlay extraction.
 """
 
 from __future__ import annotations
@@ -13,10 +12,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Tuple
 
 from .config import (
+    BOARD_PROFILES,
     DEVICE_TOOLS_DIR,
     DTB_DIR,
+    PANEL_CHOICES,
     REPO_ROOT,
     REQUIRED_ASSETS,
     REQUIRED_HOST_TOOLS,
@@ -31,7 +33,13 @@ from .disk import (
     unmount_device_partitions,
     validate_device,
 )
-from .overlay_extractor import calibrate_dts, extract_k36_rootfs_overlay
+from .overlay_extractor import (
+    calibrate_dts,
+    compile_configured_dtb,
+    detect_board_and_panel_from_dtb,
+    extract_k36_rootfs_overlay,
+    load_panel_profiles,
+)
 from .patcher import apply_boot_files, apply_rootfs_patches, populate_easyroms
 from .utils import (
     detect_host_timezone,
@@ -43,7 +51,45 @@ from .utils import (
     run,
     safe_copy_file,
     warn,
+    write_text,
 )
+
+
+def _read_existing_boot_profile(mnt_boot: Path) -> Tuple[str, str]:
+    board, panel = "v20-amp", "panel1"
+    prof = mnt_boot / "k36_profile.txt"
+    if prof.exists():
+        for line in prof.read_text(errors="ignore").splitlines():
+            if line.startswith("BOARD="):
+                val = line.split("=", 1)[1].strip()
+                if val in BOARD_PROFILES:
+                    board = val
+            elif line.startswith("PANEL="):
+                val = line.split("=", 1)[1].strip()
+                if val in PANEL_CHOICES:
+                    panel = val
+    return board, panel
+
+
+def _resolve_board_and_panel(
+    args: argparse.Namespace,
+    *,
+    fallback_board: str = "v20-amp",
+    fallback_panel: str = "panel1",
+) -> Tuple[str, str]:
+    board = args.board or fallback_board
+    panel = args.panel or fallback_panel
+    if getattr(args, "from_dtb", None):
+        det_board, det_panel = detect_board_and_panel_from_dtb(Path(args.from_dtb))
+        if args.board is None or args.board == "v20-amp":
+            board = det_board if args.board is None else args.board
+            if getattr(args, "command", "") == "build" and "--board" not in sys.argv:
+                board = det_board
+        if args.panel is None or args.panel == "panel1":
+            panel = det_panel if args.panel is None else args.panel
+            if getattr(args, "command", "") == "build" and "--panel" not in sys.argv:
+                panel = det_panel
+    return board, panel
 
 
 def cmd_check(args: argparse.Namespace) -> None:
@@ -78,13 +124,29 @@ def cmd_check(args: argparse.Namespace) -> None:
 
     if missing:
         print()
-        warn("Install missing packages on Debian/Ubuntu/WSL: sudo apt install gdisk e2fsprogs exfatprogs rsync dosfstools zstd")
+        warn("Install missing packages on Debian/Ubuntu/WSL: sudo apt install device-tree-compiler gdisk e2fsprogs exfatprogs rsync dosfstools zstd")
         sys.exit(1)
     ok("All required tools and repository assets are ready!")
 
 
+def cmd_detect_dtb(args: argparse.Namespace) -> None:
+    board, panel = detect_board_and_panel_from_dtb(Path(args.path))
+    bprof = BOARD_PROFILES[board]
+    pprof = load_panel_profiles()[panel]
+    print("==================================================================")
+    print(" darkosen-k36 — Original DTB / BOOT Hardware Detection")
+    print(f" Board profile : {board} -> {bprof['label']}")
+    print(f" Display panel : {panel} -> {pprof['description']}")
+    print("------------------------------------------------------------------")
+    print(f" Recommended build/patch flags: --board {board} --panel {panel}")
+    print("==================================================================")
+
+
 def cmd_build(args: argparse.Namespace) -> None:
     require_root(args.dry_run)
+    board, panel = _resolve_board_and_panel(args, fallback_board="v20-amp", fallback_panel="panel1")
+    ram_target_hz = args.ram_mhz * 1_000_000
+
     k36_img = Path(args.k36) if args.k36 else find_cached_glob("*ArkOS*K36*.img")
     darkos_img = Path(args.darkos) if args.darkos else find_cached_glob("*dArkOS*.img")
     bootloader_bin = find_cached_file("bootloader_16M.bin")
@@ -104,9 +166,11 @@ def cmd_build(args: argparse.Namespace) -> None:
     print(" darkosen-k36 — Hybrid SD Card Builder")
     print(f" Target device : {args.device} ({sectors * 512 / (1024**3):.2f} GiB)")
     print(f" Layout        : BOOT 0.5 GiB + ROOTFS {args.rootfs_gb} GiB (ext4) + EASYROMS {easyroms_gb:.2f} GiB (exFAT)")
+    print(f" Board profile : {board} ({BOARD_PROFILES[board]['label']})")
+    print(f" Display panel : {panel} (+ all 12 recovery DTBs in BOOT/panels/)")
+    print(f" RAM schedule  : Safe 328 MHz boot -> {args.ram_mhz} MHz in system{' (+ 666 MHz experimental unlocked)' if args.experimental_ram else ''}")
     print(f" ArkOS K36 img : {k36_img or 'cache/bootloader_16M.bin + cache/boot_500M.fat'}")
     print(f" dArkOSen img  : {darkos_img}")
-    print(f" RAM DTB mode  : {'EXPERIMENTAL (328/450/528/666 MHz)' if args.experimental_ram else 'SAFE (locked 328 MHz)'}")
     print("==================================================================")
 
     if not args.yes and not args.dry_run:
@@ -147,11 +211,18 @@ def cmd_build(args: argparse.Namespace) -> None:
             dry_run=args.dry_run,
         )
 
-        info("[4/7] Patching BOOT partition (calibrated DTB, extlinux.conf, dArkOSen logos)...")
+        info(f"[4/7] Patching BOOT partition (DTB {board}/{panel} + 12 recovery DTBs, extlinux.conf, logos)...")
         p1, p2, p3 = part_path(args.device, 1), part_path(args.device, 2), part_path(args.device, 3)
         run(["fsck.fat", "-a", p1], check=False, capture=True, dry_run=args.dry_run)
         run(["mount", p1, str(mnt_boot)], dry_run=args.dry_run)
-        apply_boot_files(mnt_boot, experimental_ram=args.experimental_ram, dry_run=args.dry_run)
+        apply_boot_files(
+            mnt_boot,
+            board=board,
+            panel=panel,
+            ram_target_hz=ram_target_hz,
+            experimental_ram=args.experimental_ram,
+            dry_run=args.dry_run,
+        )
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_boot)], dry_run=args.dry_run)
 
@@ -167,7 +238,14 @@ def cmd_build(args: argparse.Namespace) -> None:
             ],
             dry_run=args.dry_run,
         )
-        apply_rootfs_patches(mnt_root, timezone=args.timezone, full_transplant=True, dry_run=args.dry_run)
+        apply_rootfs_patches(
+            mnt_root,
+            board=board,
+            ram_target_hz=ram_target_hz,
+            timezone=args.timezone,
+            full_transplant=True,
+            dry_run=args.dry_run,
+        )
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_root)], dry_run=args.dry_run)
 
@@ -201,34 +279,53 @@ def cmd_patch(args: argparse.Namespace) -> None:
     mnt_boot = Path(tempfile.mkdtemp(prefix="darkos_boot_")) if not args.dry_run else Path("/tmp/dryrun_boot")
     mnt_root = Path(tempfile.mkdtemp(prefix="darkos_root_")) if not args.dry_run else Path("/tmp/dryrun_root")
     mnt_roms = Path(tempfile.mkdtemp(prefix="darkos_roms_")) if not args.dry_run else Path("/tmp/dryrun_roms")
+    ram_target_hz = args.ram_mhz * 1_000_000
 
     try:
-        info("[1/3] Updating BOOT partition (clean kernel, calibrated DTB, dArkOSen logos)...")
+        info("[1/3] Updating BOOT partition (clean kernel, calibrated DTB + 12 panel DTBs, dArkOSen logos)...")
         run(["mount", p1, str(mnt_boot)], dry_run=args.dry_run)
-        apply_boot_files(mnt_boot, experimental_ram=args.experimental_ram, dry_run=args.dry_run)
+        saved_board, saved_panel = _read_existing_boot_profile(mnt_boot) if not args.dry_run else ("v20-amp", "panel1")
+        board, panel = _resolve_board_and_panel(args, fallback_board=saved_board, fallback_panel=saved_panel)
+        info(f"Active hardware profile: board='{board}', panel='{panel}', post-boot RAM={args.ram_mhz} MHz")
+        if args.ram_mhz != 528 or "--ram-mhz" in sys.argv:
+            write_text(mnt_boot / "ram_freq.txt", f"{ram_target_hz}\n", 0o644, dry_run=args.dry_run)
+        apply_boot_files(
+            mnt_boot,
+            board=board,
+            panel=panel,
+            ram_target_hz=ram_target_hz,
+            experimental_ram=args.experimental_ram,
+            dry_run=args.dry_run,
+        )
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_boot)], dry_run=args.dry_run)
 
-        info("[2/3] Updating ROOTFS partition (modules, Mali UK 11.38, libfuse2, audio, USB tethering, clock)...")
+        info("[2/3] Updating ROOTFS partition (modules, RAM 528 MHz service, Mali UK 11.38, audio, USB tethering, clock)...")
         run(["mount", p2, str(mnt_root)], dry_run=args.dry_run)
-        apply_rootfs_patches(mnt_root, timezone=args.timezone, full_transplant=False, dry_run=args.dry_run)
+        apply_rootfs_patches(
+            mnt_root,
+            board=board,
+            ram_target_hz=ram_target_hz,
+            timezone=args.timezone,
+            full_transplant=False,
+            dry_run=args.dry_run,
+        )
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_root)], dry_run=args.dry_run)
 
-        info("[3/3] Updating EASYROMS/tools/ device scripts (analog calibrator, hardware diagnostics, RAM test)...")
+        info("[3/3] Updating EASYROMS/tools/ device scripts (analog calibrator, panel/board switcher, RAM & Wi-Fi tools)...")
         run(["mount", p3, str(mnt_roms)], dry_run=args.dry_run)
-        for tool_name in ("Calibrar_e_Testar_Analogicos.sh", "Diagnostico_Hardware_Real.sh", "Diagnostico_WiFi.sh"):
+        for tool_name in (
+            "Calibrar_e_Testar_Analogicos.sh",
+            "Diagnostico_Hardware_Real.sh",
+            "Diagnostico_WiFi.sh",
+            "Testar_RAM_Frequencia.sh",
+            "Trocar_Painel_e_Placa.sh",
+        ):
             safe_copy_file(DEVICE_TOOLS_DIR / tool_name, mnt_roms / "tools" / tool_name, 0o755, dry_run=args.dry_run)
-        if args.experimental_ram:
-            safe_copy_file(
-                DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",
-                mnt_roms / "tools/Testar_RAM_Frequencia.sh",
-                0o755,
-                dry_run=args.dry_run,
-            )
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_roms)], dry_run=args.dry_run)
-        ok(f"PATCH COMPLETE on {args.device}!")
+        ok(f"PATCH COMPLETE on {args.device} (board={board}, panel={panel}, boot=328 MHz -> system={args.ram_mhz} MHz)!")
     finally:
         if not args.dry_run:
             for m in (mnt_boot, mnt_root, mnt_roms):
@@ -243,33 +340,40 @@ def cmd_ram_mode(args: argparse.Namespace) -> None:
     unmount_device_partitions(args.device, dry_run=args.dry_run)
 
     experimental = args.mode == "experimental"
-    dtb_src = DTB_DIR / ("rf3536k4ka_ram_test_666.dtb" if experimental else "rf3536k4ka.dtb")
-    if not dtb_src.exists():
-        die(f"DTB file not found: {dtb_src}")
+    target_hz = 328_000_000 if args.mode == "safe" else 528_000_000
 
     p1, p3 = part_path(args.device, 1), part_path(args.device, 3)
     mnt_boot = Path(tempfile.mkdtemp(prefix="darkos_boot_")) if not args.dry_run else Path("/tmp/dryrun_boot")
     mnt_roms = Path(tempfile.mkdtemp(prefix="darkos_roms_")) if not args.dry_run else Path("/tmp/dryrun_roms")
     try:
-        info(f"[1/2] Installing {'EXPERIMENTAL (328/450/528/666 MHz)' if experimental else 'SAFE (locked 328 MHz)'} DTB to {p1}...")
         run(["mount", p1, str(mnt_boot)], dry_run=args.dry_run)
-        safe_copy_file(dtb_src, mnt_boot / "rf3536k4ka.dtb", 0o644, dry_run=args.dry_run)
-        safe_copy_file(dtb_src, mnt_boot / "rf3536k3ka.dtb", 0o644, dry_run=args.dry_run)
+        board, panel = _read_existing_boot_profile(mnt_boot) if not args.dry_run else ("v20-amp", "panel1")
+        info(f"[1/2] Installing '{args.mode}' DTB (board={board}, panel={panel}, target={target_hz // 1_000_000} MHz) to {p1}...")
+        if not args.dry_run:
+            compile_configured_dtb(
+                board=board,
+                panel=panel,
+                experimental_ram=experimental,
+                out_dtb=mnt_boot / "rf3536k4ka.dtb",
+            )
+            shutil.copy2(mnt_boot / "rf3536k4ka.dtb", mnt_boot / "rf3536k3ka.dtb")
+        else:
+            info(f"[dry-run] compile_configured_dtb(board={board}, panel={panel}, experimental={experimental}) -> {mnt_boot}/rf3536k4ka.dtb")
+        write_text(mnt_boot / "ram_freq.txt", f"{target_hz}\n", 0o644, dry_run=args.dry_run)
         run(["sync"], dry_run=args.dry_run)
         run(["umount", str(mnt_boot)], dry_run=args.dry_run)
 
-        if experimental:
-            info(f"[2/2] Copying Testar_RAM_Frequencia.sh to {p3}/tools/...")
-            run(["mount", p3, str(mnt_roms)], dry_run=args.dry_run)
-            safe_copy_file(
-                DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",
-                mnt_roms / "tools/Testar_RAM_Frequencia.sh",
-                0o755,
-                dry_run=args.dry_run,
-            )
-            run(["sync"], dry_run=args.dry_run)
-            run(["umount", str(mnt_roms)], dry_run=args.dry_run)
-        ok(f"RAM mode set to '{args.mode}' on {args.device}.")
+        info(f"[2/2] Syncing Testar_RAM_Frequencia.sh to {p3}/tools/...")
+        run(["mount", p3, str(mnt_roms)], dry_run=args.dry_run)
+        safe_copy_file(
+            DEVICE_TOOLS_DIR / "Testar_RAM_Frequencia.sh",
+            mnt_roms / "tools/Testar_RAM_Frequencia.sh",
+            0o755,
+            dry_run=args.dry_run,
+        )
+        run(["sync"], dry_run=args.dry_run)
+        run(["umount", str(mnt_roms)], dry_run=args.dry_run)
+        ok(f"RAM mode set to '{args.mode}' (boot 328 MHz -> system {target_hz // 1_000_000} MHz) on {args.device}.")
     finally:
         if not args.dry_run:
             for m in (mnt_boot, mnt_roms):
