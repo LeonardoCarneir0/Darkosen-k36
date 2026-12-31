@@ -2,7 +2,9 @@
 
 [🇺🇸 Read in English (README.md)](README.md)
 
-Solução híbrida, scripts automatizados e Device Tree (`DTS`/`DTB`) calibrado para rodar o **dArkOSen (Debian GNU/Linux 13 "Trixie", `glibc 2.41`, SDL2 `2.32.10`)** em placas clones **R36S-V20 `2025-05-18` (lote `2549`) / família K36** equipadas com processador **Rockchip RK3326-S** e módulo de RAM **Xinyuwei `XY6C256M32DM-H2` (768 MB físicos @ 328 MHz)**.
+Solução híbrida, scripts automatizados e Device Trees (`DTS`/`DTB`) calibrados projetados especificamente para **clones R36S / K36 equipados com memória RAM Xinyuwei (`XY6C256M32DM-H2`)** — suportando tanto placas com **Rockchip `RK3326-S`** (`R36S-V20 2025-05-18` lote `2549` / K36) quanto placas com **Rockchip `RK3326` original** (`R36S Clone Type 1`, **em Alpha**) — rodando o **dArkOSen (Debian GNU/Linux 13 "Trixie", `glibc 2.41`, SDL2 `2.32.10`)** com **boot seguro em `328 MHz` → promoção automática para `528 MHz` no sistema**.
+
+> **[AVISO ALPHA]** O suporte para placas **`RK3326` Original + RAM Xinyuwei (`--board rk3326-noamp`)** e variantes de tela **`Panel 1..6`** está em fase **Alpha**. Por favor, envie seu feedback **[abrindo uma Issue no GitHub](https://github.com/LeonardoCarneir0/Darkosen-k36/issues)**!
 
 ---
 

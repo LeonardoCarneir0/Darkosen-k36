@@ -2,7 +2,9 @@
 
 [🇧🇷 Leia em Português (README.pt-BR.md)](README.pt-BR.md)
 
-Hybrid OS builder, calibrated Device Trees (`DTS`/`DTB`), and hardware overlay to run **dArkOSen (Debian GNU/Linux 13 "Trixie", `glibc 2.41`, SDL2 `2.32.10`)** on **R36S-V20 `2025-05-18` (batch `2549`) / K36** clone handhelds equipped with the **Rockchip RK3326-S** SoC and **Xinyuwei `XY6C256M32DM-H2` (768 MB real RAM @ 328 MHz)**.
+Hybrid OS builder, calibrated Device Trees (`DTS`/`DTB`), and hardware overlay specifically built for **R36S / K36 clones equipped with Xinyuwei (`XY6C256M32DM-H2`) RAM** — supporting both **Rockchip `RK3326-S`** (`R36S-V20 2025-05-18` batch `2549` / K36) and **original Rockchip `RK3326`** (`R36S Clone Type 1`, **Alpha**) boards — running **dArkOSen (Debian GNU/Linux 13 "Trixie", `glibc 2.41`, SDL2 `2.32.10`)** with safe **`328 MHz` boot → automatic `528 MHz` runtime RAM promotion**.
+
+> **[ALPHA NOTICE]** Support for **Original `RK3326` + Xinyuwei RAM (`--board rk3326-noamp`)** and **`Panel 1..6` variants** is currently in **Alpha**. Please report your test results by **[opening an Issue on GitHub](https://github.com/LeonardoCarneir0/Darkosen-k36/issues)**!
 
 ---
 
