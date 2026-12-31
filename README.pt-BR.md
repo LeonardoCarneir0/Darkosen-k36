@@ -8,9 +8,24 @@ Solução híbrida, scripts automatizados e Device Trees (`DTS`/`DTB`) calibrado
 
 ---
 
+## Meu console é compatível? Olhe o chip de RAM, não o número do lote!
+
+> [!IMPORTANT]
+> **O que define a compatibilidade é o chip de memória RAM, não a revisão da placa nem o número do lote.** O lote `2549` foi só a primeira unidade analisada. Placas com **outras datas, revisões ou números de lote** (ex.: `2538`, `2541`, `2552`, `V20`, `V21`, `Type 1`...) usam a mesma base de hardware desde que tenham um **chip de RAM `XINYUWEI`**.
+
+**Como conferir (leva 2 minutos):**
+1. Tire os parafusos da tampa traseira e abra o console.
+2. Olhe o chip de memória ao lado do processador Rockchip.
+3. Se estiver escrito **`XINYUWEI`** / **`XY6C256M32DM-H2`** (ou outro código `XY...` da Xinyuwei), o projeto é para você, seja o processador **`RK3326-S`** ou o **`RK3326` original**.
+4. Se a RAM for de outra marca (Samsung, SK Hynix, Micron, Nanya etc.), use as imagens padrão do ArkOS / dArkOS4Clone / ROCKNIX.
+
+Tem uma placa Xinyuwei com outro número de lote? **[Abra uma Issue](https://github.com/LeonardoCarneir0/Darkosen-k36/issues)** com a foto para a gente listar como confirmada!
+
+---
+
 ## Por que este projeto existe?
 
-Quem tem essa revisão específica de clone (**R36S-V20 `2025-05-18` lote `2549`**) ficava preso entre dois extremos:
+Quem tem **clones com memória Xinyuwei** (analisado primeiro numa unidade **R36S-V20 `2025-05-18` lote `2549` / K36**) ficava preso entre dois extremos:
 
 - **Sistemas novos (dArkOSen, ArkOS, dArkOS4Clone com Kernel `4.4.189`):** Não dão boot (tela preta ou travamento imediato), mesmo usando os DTBs beta da placa V20 `2025-05-18`.
 - **Sistema funcional (ArkOS K36 / fábrica com Kernel `5.10.160`):** Dá boot normalmente, mas usa um *rootfs* do **Ubuntu 19.10 (`glibc 2.30`)**, descontinuado em 2020 — impedindo a execução de quase todos os jogos recentes do **PortMaster**.
@@ -19,10 +34,10 @@ Quem tem essa revisão específica de clone (**R36S-V20 `2025-05-18` lote `2549`
 
 ---
 
-## Raio-X Forense do Hardware (`R36S-V20 2025-05-18 2549`)
+## Raio-X Forense do Hardware (Unidade de Referência: `R36S-V20 2025-05-18 2549`)
 
 ### Foto de Referência da Placa-Mãe
-Se você está em dúvida se o seu clone tem exatamente esta revisão de hardware, abra a tampa traseira e procure pela placa preta com as marcações **`R36S-V20 2025-05-18`** e **`HLS RoHS 2549`**, com um único chip de RAM **`XINYUWEI`** ao lado do processador **`Rockchip RK3326-S`** e do PMIC **`RK817-5`**:
+Esta é a unidade usada na engenharia reversa. **A revisão ou o número de lote impresso na sua placa pode ser diferente.** O que importa é o chip de RAM **`XINYUWEI`** ao lado do processador Rockchip (`RK3326-S` ou `RK3326` original) e do PMIC **`RK817`**:
 
 <p align="center">
   <img src="docs/r36s-v20-2025-05-18-2549-motherboard.jpg" alt="Placa-mãe de referência R36S-V20 2025-05-18 (Lote 2549)" width="480" />

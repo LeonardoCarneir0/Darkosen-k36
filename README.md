@@ -8,9 +8,24 @@ Hybrid OS builder, calibrated Device Trees (`DTS`/`DTB`), and hardware overlay s
 
 ---
 
+## Is my console compatible? Check the RAM chip, not the batch number!
+
+> [!IMPORTANT]
+> **The deciding factor is the RAM chip, not the board revision or batch number.** Batch `2549` was simply the first unit we analyzed. Boards printed with **other dates, revisions, or batch numbers** (e.g. `2538`, `2541`, `2552`, `V20`, `V21`, `Type 1`...) use this same hardware stack as long as they carry a **`XINYUWEI` RAM chip**.
+
+**How to check (takes 2 minutes):**
+1. Remove the back shell screws and open the console.
+2. Look at the RAM chip next to the Rockchip SoC.
+3. If it reads **`XINYUWEI`** / **`XY6C256M32DM-H2`** (or another `XY...` Xinyuwei part), this project is for you, whether the SoC is **`RK3326-S`** or the **original `RK3326`**.
+4. If your RAM is a different brand (Samsung, SK Hynix, Micron, Nanya, etc.), stick with standard ArkOS / dArkOS4Clone / ROCKNIX images instead.
+
+Got a Xinyuwei board with a different batch number? Please **[open an Issue](https://github.com/LeonardoCarneir0/Darkosen-k36/issues)** with a photo so we can list it as confirmed!
+
+---
+
 ## Why does this project exist?
 
-Owners of the **R36S-V20 `2025-05-18` (batch `2549`) / K36** clone revision were stuck between two dead ends:
+Owners of **Xinyuwei RAM clones** (first analyzed on an **R36S-V20 `2025-05-18` batch `2549` / K36** unit) were stuck between two dead ends:
 
 - **Modern images (dArkOSen, ArkOS, dArkOS4Clone on Kernel `4.4.189`):** Fail to boot (black screen or immediate freeze), even when using beta V20 `2025-05-18` DTBs.
 - **Working stock / ArkOS K36 image (Kernel `5.10.160`):** Boots properly, but ships with an obsolete **Ubuntu 19.10 (`glibc 2.30`)** rootfs from 2019 — breaking almost all modern **PortMaster** ports and runtimes that require `glibc 2.34+` / `2.38+`.
@@ -19,10 +34,10 @@ Owners of the **R36S-V20 `2025-05-18` (batch `2549`) / K36** clone revision were
 
 ---
 
-## Forensic Hardware Findings (`R36S-V20 2025-05-18 2549`)
+## Forensic Hardware Findings (Reference Unit: `R36S-V20 2025-05-18 2549`)
 
 ### Reference Motherboard Photo
-If you're unsure whether your clone matches this exact hardware revision, open the back shell and look for the black PCB marked **`R36S-V20 2025-05-18`** and **`HLS RoHS 2549`**, with a single **`XINYUWEI`** RAM chip next to the **`Rockchip RK3326-S`** SoC and **`RK817-5`** PMIC:
+This is the reference unit used during reverse engineering. **Your board's printed revision or batch number may differ.** What matters is the single **`XINYUWEI`** RAM chip next to the Rockchip SoC (`RK3326-S` or original `RK3326`) and the **`RK817`** PMIC:
 
 <p align="center">
   <img src="docs/r36s-v20-2025-05-18-2549-motherboard.jpg" alt="R36S-V20 2025-05-18 (Batch 2549) Reference Motherboard" width="480" />
