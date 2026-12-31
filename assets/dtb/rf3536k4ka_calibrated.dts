@@ -435,9 +435,9 @@
 		expanded_version = <0x00>;
 		reserved = <0x00>;
 		freq_0 = <0x148>;
-		freq_1 = <0x148>;
-		freq_2 = <0x148>;
-		freq_3 = <0x148>;
+		freq_1 = <0x1c2>;
+		freq_2 = <0x210>;
+		freq_3 = <0x210>;
 		freq_4 = <0x00>;
 		freq_5 = <0x00>;
 		pd_idle = <0x0d>;
@@ -3138,7 +3138,7 @@
 		downdifferential = <0x14>;
 		system-status-freq = <0x01 0x50140 0x08 0x50140 0x02 0x2f5d0 0x20 0x50140 0x1000 0x50140 0x4000 0x50140 0x2000 0x50140>;
 		auto-min-freq = <0x2f5d0>;
-		auto-freq-en = <0x00>;
+		auto-freq-en = <0x01>;
 		#cooling-cells = <0x02>;
 		status = "okay";
 		center-supply = <0x0e>;
@@ -3201,7 +3201,6 @@
 			opp-microvolt-L1 = <0xe7ef0>;
 			opp-microvolt-L2 = <0xe7ef0>;
 			opp-microvolt-L3 = <0xe7ef0>;
-			status = "disabled";
 		};
 
 		opp-528000000 {
@@ -3211,7 +3210,6 @@
 			opp-microvolt-L1 = <0xee098>;
 			opp-microvolt-L2 = <0xe7ef0>;
 			opp-microvolt-L3 = <0xe7ef0>;
-			status = "disabled";
 		};
 
 		opp-666000000 {
@@ -3249,9 +3247,19 @@
 			opp-microvolt = <0xe7ef0>;
 		};
 
+		opp-450000000 {
+			opp-hz = <0x00 0x1ad27480>;
+			opp-microvolt = <0xe7ef0>;
+		};
+
+		opp-528000000 {
+			opp-hz = <0x00 0x1f78a400>;
+			opp-microvolt = <0xee098>;
+		};
+
 		opp-666000000 {
 			opp-hz = <0x00 0x27b25a80>;
-			opp-microvolt = <0xe7ef0>;
+			opp-microvolt = <0x100590>;
 			status = "disabled";
 		};
 

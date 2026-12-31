@@ -1,0 +1,12 @@
+[Unit]
+Description=Promote DMC RAM clock from safe 328 MHz boot to 528 MHz in userspace
+After=local-fs.target boot.mount
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/k36_ram_autoset.sh
+
+[Install]
+WantedBy=multi-user.target

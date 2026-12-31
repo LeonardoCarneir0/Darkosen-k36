@@ -1,9 +1,10 @@
 #!/bin/bash
 # ==============================================================================
 # Testar_RAM_Frequencia.sh — darkosen-k36
-# Testa de forma segura e gradual se a RAM Xinyuwei (768 MB) suporta
-# 450 MHz, 528 MHz ou 666 MHz depois do boot (em 328 MHz).
-# Se travar em alguma frequência, basta reiniciar — a alteração NÃO é permanente!
+# Permite testar e salvar a frequencia pos-boot da RAM (328 / 450 / 528 / 666 MHz).
+# O boot SEMPRE inicia com seguranca em 328 MHz e o servico k36-ram-autoset
+# promove automaticamente para a frequencia escolhida (padrao: 528 MHz) com
+# protecao anti-bootloop!
 # ==============================================================================
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -51,12 +52,25 @@ fi
 Start_GPTKeyb
 trap 'Exit_Menu' EXIT
 
+save_default_freq() {
+    local hz="$1" gov="$2" label="$3"
+    printf 'FREQ=%s\nDMC_GOV=%s\n' "$hz" "$gov" > /etc/dmc-settings.conf 2>/dev/null || true
+    if [ -d /boot ]; then
+        printf '%s\n' "$hz" > /boot/ram_freq.txt 2>/dev/null || true
+    fi
+    sync
+    dialog --backtitle "darkosen-k36 — Clock Pos-Boot da RAM" \
+           --title "SALVO COMO PADRAO!" \
+           --msgbox "Padrao pos-boot definido para: ${label}\n\nO console sempre dara boot em 328 MHz e subira automaticamente para ${label} ao entrar no sistema (com protecao anti-travamento)." 11 54 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+}
+
 test_freq() {
     local target="$1"
     local label="$2"
+    local can_persist="${3:-yes}"
     dialog --backtitle "Teste de Frequencia RAM (DMC)" \
            --title "Aplicando $label" \
-           --infobox "\nMudando RAM para $label...\nSe travar, reinicie (nao e permanente).\n\nRodando teste de memoria (64 MB)..." 9 52 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+           --infobox "\nMudando RAM para $label...\nSe travar, reinicie (protecao ativa).\n\nRodando teste de memoria (64 MB)..." 9 52 < "$CURR_TTY" > "$CURR_TTY" 2>&1
 
     echo "performance" > "$DMC/governor" 2>/dev/null || true
     echo "$target" > "$DMC/max_freq" 2>/dev/null || true
@@ -65,7 +79,6 @@ test_freq() {
     local cur="$(cat "$DMC/cur_freq" 2>/dev/null || echo 0)"
     local cur_mhz=$((cur / 1000000))
 
-    # Teste rápido de integridade de escrita/leitura de 64 MB na RAM (/dev/shm)
     dd if=/dev/urandom of=/dev/shm/ramtest.bin bs=1M count=64 status=none 2>/dev/null
     local h1="$(sha256sum /dev/shm/ramtest.bin | awk '{print $1}')"
     cp /dev/shm/ramtest.bin /dev/shm/ramtest2.bin
@@ -73,9 +86,19 @@ test_freq() {
     rm -f /dev/shm/ramtest.bin /dev/shm/ramtest2.bin
 
     if [ "$h1" = "$h2" ] && [ -n "$h1" ]; then
-        dialog --backtitle "Teste de Frequencia RAM (DMC)" \
-               --title "PASSOU!" \
-               --msgbox "Frequencia real ativa: ${cur_mhz} MHz\nTeste de 64 MB SHA-256: 100% OK!\n\nA RAM agora esta rodando em ${cur_mhz} MHz.\nVoce pode sair e testar um jogo agora!\n(Ao reiniciar volta para 328 MHz.)" 12 52 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+        if [ "$can_persist" = "yes" ] && [ "$cur_mhz" -ge 400 ]; then
+            if dialog --backtitle "Teste de Frequencia RAM (DMC)" \
+                      --title "PASSOU (${cur_mhz} MHz)!" \
+                      --yes-label "Salvar Padrao" \
+                      --no-label "So nesta sessao" \
+                      --yesno "Frequencia real ativa: ${cur_mhz} MHz\nTeste de 64 MB SHA-256: 100% OK!\n\nDeseja salvar ${cur_mhz} MHz como padrao automatico pos-boot?" 12 54 < "$CURR_TTY" > "$CURR_TTY" 2>&1; then
+                save_default_freq "$target" "performance" "${cur_mhz} MHz"
+            fi
+        else
+            dialog --backtitle "Teste de Frequencia RAM (DMC)" \
+                   --title "RESULTADO" \
+                   --msgbox "Frequencia real ativa: ${cur_mhz} MHz\nTeste de 64 MB SHA-256: 100% OK!\n\n(Nota: 666 MHz requer o DTB experimental e nao e recomendado para uso diario na RAM Xinyuwei.)" 11 54 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+        fi
     else
         echo "328000000" > "$DMC/max_freq" 2>/dev/null || true
         echo "dmc_ondemand" > "$DMC/governor" 2>/dev/null || true
@@ -89,18 +112,20 @@ while true; do
     CUR="$(cat "$DMC/cur_freq" 2>/dev/null || echo 0)"
     CUR_MHZ=$((CUR / 1000000))
     AVAIL="$(cat "$DMC/available_frequencies" 2>/dev/null | sed 's/000000/M/g')"
+    SAVED_HZ="$(tr -d '\r\n ' < /boot/ram_freq.txt 2>/dev/null || echo 528000000)"
+    SAVED_MHZ=$((SAVED_HZ / 1000000))
 
     CHOICE=$(dialog \
         --clear \
         --no-collapse \
         --cancel-label "Sair" \
-        --backtitle "darkosen-k36 — Teste Seguro de RAM (DMC)" \
-        --title "RAM Atual: ${CUR_MHZ} MHz" \
-        --menu "Disponiveis: ${AVAIL}\nEscolha a frequencia para testar:" 16 55 6 \
-        "1" "Voltar para 328 MHz (Padrao Seguro)" \
-        "2" "Testar 450 MHz (+37% banda)" \
-        "3" "Testar 528 MHz (+61% banda)" \
-        "4" "Testar 666 MHz (+103% banda)" \
+        --backtitle "darkosen-k36 — Gerenciador de Clock da RAM (Boot 328 MHz -> Sistema)" \
+        --title "Atual: ${CUR_MHZ} MHz | Padrao Pos-Boot: ${SAVED_MHZ} MHz" \
+        --menu "Disponiveis no DTB: ${AVAIL}\nEscolha uma opcao:" 17 58 7 \
+        "1" "528 MHz (Padrao Recomendado: +61% banda)" \
+        "2" "450 MHz (Intermediario Estavel: +37% banda)" \
+        "3" "328 MHz (Modo Ultra-Conservador / Sem OC)" \
+        "4" "666 MHz (Experimental - apenas teste temporario)" \
         "5" "Ver status detalhado (dmc + vdd_logic)" \
         "6" "Sair" \
         2>&1 < "$CURR_TTY" > "$CURR_TTY")
@@ -108,20 +133,20 @@ while true; do
     [[ $? -ne 0 ]] && Exit_Menu
 
     case "$CHOICE" in
-        1)
+        1) test_freq 528000000 "528 MHz" "yes" ;;
+        2) test_freq 450000000 "450 MHz" "yes" ;;
+        3)
             echo "194000000" > "$DMC/min_freq" 2>/dev/null || true
             echo "328000000" > "$DMC/max_freq" 2>/dev/null || true
             echo "dmc_ondemand" > "$DMC/governor" 2>/dev/null || true
-            dialog --msgbox "RAM revertida para 328 MHz (ondemand)!" 6 46 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+            save_default_freq "328000000" "dmc_ondemand" "328 MHz (Conservador)"
             ;;
-        2) test_freq 450000000 "450 MHz" ;;
-        3) test_freq 528000000 "528 MHz" ;;
-        4) test_freq 666000000 "666 MHz" ;;
+        4) test_freq 666000000 "666 MHz" "no" ;;
         5)
             VLOG="$(cat /sys/class/regulator/regulator.3/microvolts 2>/dev/null || echo '?')"
             GOV="$(cat "$DMC/governor" 2>/dev/null || echo '?')"
             dialog --title "Status DMC" \
-                   --msgbox "Atual: ${CUR_MHZ} MHz\nGovernor: ${GOV}\nvdd_logic: ${VLOG} uV\nTabela: ${AVAIL}" 10 52 < "$CURR_TTY" > "$CURR_TTY" 2>&1
+                   --msgbox "Atual: ${CUR_MHZ} MHz\nPadrao Pos-Boot: ${SAVED_MHZ} MHz\nGovernor: ${GOV}\nvdd_logic: ${VLOG} uV\nTabela: ${AVAIL}" 11 54 < "$CURR_TTY" > "$CURR_TTY" 2>&1
             ;;
         6|*) Exit_Menu ;;
     esac
